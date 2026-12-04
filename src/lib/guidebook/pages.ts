@@ -1,0 +1,50 @@
+// npm run guidebook 이 만드는 파일이에요. 직접 고치지 마세요.
+export const GUIDE_CONTENT_HASH = "d8a26d70f54f1e53";
+export const GUIDE_PAGES: Record<"ko" | "en", Record<string, number>> = {
+  "ko": {
+    "role": 3,
+    "workflow": 3,
+    "training": 4,
+    "new-hospital": 5,
+    "hospital-guide": 5,
+    "visit-flow": 6,
+    "specialty": 6,
+    "faq-checkin": 7,
+    "faq-late": 7,
+    "faq-waiting": 7,
+    "faq-procedure-change": 7,
+    "faq-terminology": 7,
+    "faq-complaint": 8,
+    "faq-decline": 8,
+    "late": 9,
+    "waiting": 9,
+    "procedure-change": 10,
+    "terminology": 10,
+    "complaint": 10,
+    "reporting": 11,
+    "quality": 12
+  },
+  "en": {
+    "role": 3,
+    "workflow": 3,
+    "training": 4,
+    "new-hospital": 5,
+    "hospital-guide": 5,
+    "visit-flow": 6,
+    "specialty": 6,
+    "faq-checkin": 7,
+    "faq-late": 7,
+    "faq-waiting": 7,
+    "faq-procedure-change": 7,
+    "faq-terminology": 8,
+    "faq-complaint": 8,
+    "faq-decline": 8,
+    "late": 9,
+    "waiting": 9,
+    "procedure-change": 10,
+    "terminology": 10,
+    "complaint": 11,
+    "reporting": 11,
+    "quality": 12
+  }
+};

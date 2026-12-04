@@ -7,6 +7,8 @@
 **체험하기: https://matchdesk-orcin.vercel.app** (로그인 없음)
 
 - 상세 기획: [docs/PRD.md](docs/PRD.md)
+- 운영 설계도 (PDF, 14쪽): [MatchDesk_운영설계도.pdf](docs/presentation/MatchDesk_운영설계도.pdf)
+- 데모 영상 (1분 30초): [MatchDesk_데모.mp4](docs/presentation/MatchDesk_데모.mp4)
 - 화면 모음: [피드백 전](docs/presentation/before-feedback/) · [피드백 후](docs/presentation/after-feedback/)
 
 처음에는 "환자가 고객이고, 운영자가 후보 중 가장 잘 맞는 한 명을 골라 제안한다"고 보고 만들었어요. 실제 의료통역 운영 업무를 하는 현직자에게 피드백을 받고 아래처럼 다시 설계했어요.

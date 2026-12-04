@@ -131,9 +131,9 @@ h3{letter-spacing:-.02em}
 .jmap .fix b{color:var(--acc);display:block;font-size:13.5px;margin-bottom:3px}
 .jmap .tp{font-size:12px;color:var(--muted)}
 .jmap .tp code{font-size:11px}
-.jmap .curve{grid-column:2/-1;padding:0;height:190px;position:relative}
+.jmap .curve{grid-column:2/-1;padding:0;height:300px;position:relative}
 .jmap .curve svg{position:absolute;inset:0;width:100%;height:100%}
-.jmap .rh.c{height:190px}
+.jmap .rh.c{height:300px}
 .jmap .col-hot{background:color-mix(in srgb,var(--acc) 7%,var(--panel))!important}
 .jmap[data-mode="after"] .pain,.jmap[data-mode="after"] .rh.p{opacity:.28}
 .jmap[data-mode="before"] .fix,.jmap[data-mode="before"] .rh.f{opacity:.28}
@@ -828,27 +828,27 @@ const J = [
   { s: '통역 요청', d: '예약이 잡히면 언어·시술·시간을 정해 통역을 구함',
     p: ['아는 통역사에게 하나씩 연락', '전화·메신저에 요청이 흩어져 빠뜨리기 쉬움'],
     f: ['요청 한 번으로 접수', '온라인 요청, 전화는 운영자가 입력. 미배정이면 24시간 안 빨강·72시간 안 주황'],
-    t: '<code>create_request</code> · 긴급도 색', eb: -1, ea: 1 },
+    t: '<code>create_request</code> · 긴급도 색', eb: -0.3, ea: 1.2 },
   { s: '배정 기다림', d: '통역사가 정해지길 기다림',
     p: ['누가, 언제 정해질지 모름', '먼저 답한 소수만 계속 맡아, 그 사람이 빠지면 바로 구멍'],
     f: ['몇 분 안에 1위 확정', '조건 맞는 전원에게 알려 2~10분 모집, 마감 때 점수 1위. 1시간 미만이면 첫 지원자 바로'],
-    t: '<code>start_recruitment</code> · <code>rankApplicants()</code>', eb: -2.2, ea: 1.4 },
+    t: '<code>start_recruitment</code> · <code>rankApplicants()</code>', eb: -2.6, ea: 2.8 },
   { s: '전날 확인', d: '내일 통역사가 오는지 확인',
     p: ['다시 연락해야 확인됨', '답이 없으면 대체 인력을 밤에 찾아야 함'],
     f: ['미확인이면 미리 예비에게', '18시 통역사에게 확인 요청, 21시까지 없으면 운영자가 예비 1순위에게 연락'],
-    t: '<code>reconfirmAssignment</code> · 예비 2명', eb: -1.4, ea: 1.2 },
+    t: '<code>reconfirmAssignment</code> · 예비 2명', eb: -1.0, ea: 1.6 },
   { s: '진료 당일', d: '환자가 오고 진료가 시작됨',
     p: ['통역사가 안 오면 병원이 직접 대체', '최악은 환자가 통역 없이 진료실에 들어감'],
     f: ['빠지면 예비가 이어받음', '시작 30분 전까지 체크인 없으면 운영자 알림. 펑크면 예비 1순위 자동 확정'],
-    t: '<code>checkIn</code> · 예비 승계', eb: -3, ea: .7 },
+    t: '<code>checkIn</code> · 예비 승계', eb: -3, ea: 0.6 },
   { s: '변경·취소', d: '환자 사정으로 취소하거나 노쇼',
     p: ['취소 비용 기준이 없음', '매번 통역사와 협의해 관계가 불편해짐'],
     f: ['비용을 미리 앎', '이틀 전 0% · 전날 50% · 당일 100%, 환자 노쇼 100%. 처리 전 비율을 미리 보여 줌'],
-    t: '<code>cancel_request</code> · 보전 미리 보기', eb: -2, ea: .9 },
+    t: '<code>cancel_request</code> · 보전 미리 보기', eb: -2.4, ea: 2.0 },
   { s: '다음 예약', d: '다음 외국인 환자를 받음',
     p: ['매번 다른 통역사가 옴', '병원 동선과 절차를 처음부터 다시 설명'],
     f: ['병원을 아는 사람이 우선', '이 병원 방문 5회면 병원 경험 만점, 첫 방문 환자면 방문 경험자 +5점'],
-    t: '점수 · 병원 경험 20점', eb: -1, ea: 1.8 },
+    t: '점수 · 병원 경험 20점', eb: -0.6, ea: 3 },
 ];
 const jm = $('#jmap');
 let html = '<div class="rh">단계</div>' + J.map((x, i) => `<div class="stage" data-c="${i}"><span>${i + 1}</span>${esc(x.s)}</div>`).join('');
@@ -861,7 +861,7 @@ jm.innerHTML = html;
 
 function drawCurve() {
   const box = $('#curve'); const W = box.clientWidth, H = box.clientHeight; if (!W) return;
-  const n = J.length, cw = W / n, y = (e) => H / 2 - e * (H / 2 - 24) / 3;
+  const n = J.length, cw = W / n, y = (e) => H / 2 - e * (H / 2 - 22) / 3;
   const pts = (k) => J.map((x, i) => [cw * i + cw / 2, y(x[k])]);
   const path = (p) => p.map((q, i) => {
     if (!i) return `M${q[0]},${q[1]}`;
@@ -874,10 +874,10 @@ function drawCurve() {
   s += `<line class="zero" x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}"/>`;
   s += `<text x="8" y="16">😊 편함</text><text x="8" y="${H - 8}">😣 불안</text>`;
   s += `<path class="ln b" d="${path(B)}"/><path class="ln a" d="${path(A)}"/>`;
-  B.forEach((q, i) => { s += `<circle class="dt b" cx="${q[0]}" cy="${q[1]}" r="${J[i].eb <= -3 ? 7 : 4.5}"/>`; });
-  A.forEach((q) => { s += `<circle class="dt a" cx="${q[0]}" cy="${q[1]}" r="4.5"/>`; });
+  B.forEach((q, i) => { s += `<circle class="dt b" cx="${q[0]}" cy="${q[1]}" r="${J[i].eb <= -3 ? 8 : 5}"/>`; });
+  A.forEach((q) => { s += `<circle class="dt a" cx="${q[0]}" cy="${q[1]}" r="5"/>`; });
   const lo = B.reduce((m, q, i) => (J[i].eb < J[m].eb ? i : m), 0);
-  s += `<text class="b lbl-b" x="${B[lo][0] + 12}" y="${B[lo][1] + 4}">가장 아픈 순간</text>`;
+  s += `<text class="b lbl-b" x="${B[lo][0]}" y="${B[lo][1] - 16}" text-anchor="middle">가장 아픈 순간</text>`;
   s += `<text class="b lbl-b" x="${B[0][0] - 30}" y="${B[0][1] + 22}">기존 방식</text>`;
   s += `<text class="a lbl-a" x="${A[0][0] - 30}" y="${A[0][1] - 12}">MatchDesk</text>`;
   box.innerHTML = s + '</svg>';

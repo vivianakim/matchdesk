@@ -7,6 +7,7 @@
 **체험하기: https://matchdesk-orcin.vercel.app** (로그인 없음)
 
 - 상세 기획: [docs/PRD.md](docs/PRD.md)
+- 인터랙티브 운영 설계 (웹): https://matchdesk-orcin.vercel.app/ops.html
 - 운영 설계도 (PDF, 14쪽): [MatchDesk_운영설계도.pdf](docs/presentation/MatchDesk_운영설계도.pdf)
 - 데모 영상 (1분 30초): [MatchDesk_데모.mp4](docs/presentation/MatchDesk_데모.mp4)
 - 화면 모음: [피드백 전](docs/presentation/before-feedback/) · [피드백 후](docs/presentation/after-feedback/)

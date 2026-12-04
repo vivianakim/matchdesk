@@ -1,0 +1,998 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatchDesk 운영 설계</title>
+<meta name="description" content="의료통역 요청을 받고, 맡기고, 빠지면 메우는 MatchDesk의 운영 설계. 현직자 피드백으로 고객부터 다시 설계한 과정">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#ffffff; --bg2:#f6f7f9; --panel:#ffffff; --line:#eceef1; --line2:#dde1e6;
+  --text:#191f28; --muted:#6b7684; --dim:#a3abb5;
+  --acc:#4F46E5; --acc2:#6366F1; --acc-soft:#eef0ff; --on:#ffffff;
+  --pain:#e5484d; --pain-soft:#fdecec; --warn:#c77700; --warn-soft:#fff4e0;
+  --shadow:rgba(25,31,40,.10); --card:0 1px 2px rgba(25,31,40,.04),0 8px 28px rgba(25,31,40,.06);
+  --r:20px; color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#101214; --bg2:#17191c; --panel:#1b1e22; --line:#2a2e33; --line2:#353a40;
+  --text:#f2f4f6; --muted:#9aa3ad; --dim:#69717b;
+  --acc:#8b8cff; --acc2:#a5a6ff; --acc-soft:#23244a; --on:#0e0f22;
+  --pain:#ff6b6b; --pain-soft:#3a1c1e; --warn:#f0a43a; --warn-soft:#3a2b14;
+  --shadow:rgba(0,0,0,.5); --card:0 1px 2px rgba(0,0,0,.3),0 8px 28px rgba(0,0,0,.25); color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:70px}
+body{margin:0;background:var(--bg);color:var(--text);font-family:'Noto Sans KR',system-ui,sans-serif;line-height:1.6;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:break-word}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.86em;background:var(--bg2);padding:1px 6px;border-radius:6px}
+:is(a,button):focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+/* 메뉴 */
+nav.top{position:fixed;inset:0 0 auto 0;z-index:50;display:flex;align-items:center;gap:20px;padding:12px 28px;background:color-mix(in srgb,var(--bg) 86%,transparent);border-bottom:1px solid var(--line);backdrop-filter:saturate(1.8) blur(14px)}
+nav.top .brand{font-weight:800;text-decoration:none;display:flex;align-items:center;gap:9px}
+nav.top .brand i{width:10px;height:10px;border-radius:3px;background:var(--acc)}
+nav.top ul{display:flex;gap:2px;list-style:none;margin:0 0 0 auto;padding:0;flex-wrap:wrap}
+nav.top a{text-decoration:none;font-size:14px;color:var(--muted);padding:6px 11px;border-radius:999px}
+nav.top a:hover,nav.top a.on{background:var(--bg2);color:var(--text)}
+nav.top a.cta{background:var(--acc);color:var(--on);font-weight:700}
+#progress{position:fixed;top:0;left:0;height:2px;background:var(--acc);z-index:60;width:0}
+
+section{padding:110px 28px;max-width:1240px;margin:0 auto}
+.eyebrow{font-size:14px;font-weight:700;color:var(--acc);margin-bottom:12px}
+h2{font-size:clamp(28px,4vw,44px);line-height:1.22;letter-spacing:-.04em;margin:0 0 14px;font-weight:800;text-wrap:balance}
+h3{letter-spacing:-.02em}
+.lead{color:var(--muted);font-size:17px;max-width:760px;margin:0 0 40px}
+.sub{font-size:16px;margin:56px 0 14px;color:var(--muted);font-weight:500}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--card)}
+.tag{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:6px;line-height:1.6;white-space:nowrap;vertical-align:2px}
+.t-acc{color:var(--acc);background:var(--acc-soft)}
+.t-pain{color:var(--pain);background:var(--pain-soft)}
+.t-assume{color:var(--warn);background:var(--warn-soft)}
+.t-mute{color:var(--muted);background:var(--bg2)}
+.note{font-size:12.5px;color:var(--dim);margin-top:12px}
+.reveal{opacity:0;transform:translateY(16px);transition:opacity .7s ease,transform .7s ease}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.reveal{opacity:1;transform:none;transition:none}}
+
+/* 세그먼트 토글 */
+.seg{display:inline-flex;background:var(--bg2);border-radius:14px;padding:4px;gap:2px;margin-bottom:22px}
+.seg button{border:0;background:none;padding:9px 18px;border-radius:11px;font-size:14px;font-weight:700;color:var(--muted);transition:.2s}
+.seg button[aria-pressed="true"]{background:var(--panel);color:var(--text);box-shadow:0 1px 3px var(--shadow)}
+.seg button[data-v="before"][aria-pressed="true"]{color:var(--pain)}
+.seg button[data-v="after"][aria-pressed="true"],.seg button[data-v="both"][aria-pressed="true"]{color:var(--acc)}
+
+/* 첫 화면 */
+#hero{min-height:min(92vh,820px);display:grid;place-items:center;text-align:center;padding-top:130px;position:relative}
+#hero h1{font-size:clamp(46px,8vw,104px);line-height:1.05;letter-spacing:-.05em;margin:0 0 22px;font-weight:900}
+#hero h1 em{font-style:normal;color:var(--acc)}
+#hero p{color:var(--muted);font-size:clamp(15px,1.7vw,19px);max-width:640px;margin:0 auto 30px}
+.chips{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.chips div{background:var(--bg2);border-radius:999px;padding:10px 18px;font-size:14px}
+.chips b{color:var(--acc);font-weight:800;margin-right:6px}
+.links{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:26px}
+.links a{text-decoration:none;font-size:14px;font-weight:700;padding:13px 20px;border-radius:14px;background:var(--bg2);transition:.2s}
+.links a:first-child{background:var(--acc);color:var(--on)}
+.links a:hover{transform:translateY(-2px);box-shadow:var(--card)}
+
+/* 피드백 전 → 후 */
+.pivot{display:grid;grid-template-columns:1fr auto 1fr;gap:22px;align-items:center;margin-bottom:46px}
+.pivot .side{border-radius:var(--r);padding:28px 30px}
+.pivot .was{background:var(--bg2)}
+.pivot .was small,.pivot .now small{display:block;font-size:13px;font-weight:700;margin-bottom:6px}
+.pivot .was small{color:var(--muted)}
+.pivot .was b{font-size:clamp(20px,2.4vw,28px);color:var(--muted);text-decoration:line-through;text-decoration-color:var(--pain);text-decoration-thickness:2px}
+.pivot .now{background:var(--acc);color:var(--on)}
+.pivot .now small{opacity:.85}
+.pivot .now b{font-size:clamp(20px,2.4vw,28px)}
+.pivot .arrow{font-size:34px;color:var(--acc);font-weight:800}
+.pivot .by{grid-column:1/-1;text-align:center;color:var(--muted);font-size:14px;margin-top:-6px}
+.changes{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+.chg{padding:22px 24px;position:relative;transition:border-color .3s}
+.chg.big{grid-column:1/-1;border:2px solid var(--acc);display:grid;grid-template-columns:auto auto 1fr;gap:28px;align-items:center}
+.chg.big .v{margin:0}
+.chg .k{font-size:13px;font-weight:700;color:var(--muted);display:flex;gap:8px;align-items:center}
+.chg .v{font-size:18px;font-weight:800;margin:8px 0 6px;letter-spacing:-.03em;min-height:3.2em;line-height:1.4;transition:color .3s}
+.chg.big .v{font-size:34px;min-height:auto}
+.chg.big .why{font-size:15px}
+.chg .why{font-size:13.5px;color:var(--muted);transition:opacity .3s}
+.changes[data-mode="before"] .v{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--pain);text-decoration-thickness:2px}
+.changes[data-mode="before"] .why{opacity:0}
+.changes[data-mode="after"] .v{color:var(--acc)}
+.changes[data-mode="before"] .chg.big{border-color:var(--line2)}
+.shots3{display:grid;grid-template-columns:1.25fr 1.25fr .62fr;gap:14px}
+.shot{padding:10px;cursor:zoom-in;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--card)}
+.shot img{display:block;width:100%;border-radius:8px;background:var(--bg2)}
+.shot small{display:block;font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.45}
+.shot small b{color:var(--text)}
+.shot .lbl{display:inline-block;margin-bottom:6px}
+
+/* 고객여정지도 */
+.persona{display:grid;grid-template-columns:auto 1fr auto;gap:22px;align-items:center;padding:22px 26px;margin-bottom:22px}
+.persona .av{width:58px;height:58px;border-radius:18px;background:var(--acc-soft);color:var(--acc);display:grid;place-items:center;font-weight:900;font-size:22px}
+.persona h3{margin:0 0 2px;font-size:19px}
+.persona p{margin:0;color:var(--muted);font-size:14px}
+.persona .goal{background:var(--bg2);border-radius:14px;padding:12px 16px;font-size:13.5px;max-width:300px}
+.persona .goal b{display:block;color:var(--acc);font-size:12px}
+.jwrap{overflow-x:auto;padding-bottom:6px}
+.jmap{min-width:1060px;display:grid;grid-template-columns:132px repeat(6,minmax(0,1fr));border:1px solid var(--line);border-radius:var(--r);background:var(--panel);box-shadow:var(--card);overflow:hidden}
+.jmap>div{padding:14px 14px;border-bottom:1px solid var(--line);font-size:13.5px;transition:background .25s,opacity .25s}
+.jmap .rh{font-size:12.5px;font-weight:700;color:var(--muted);background:var(--bg2);display:flex;align-items:center}
+.jmap .stage{font-weight:800;font-size:15px;border-bottom:1px solid var(--line2)}
+.jmap .stage span{display:block;font-size:12px;color:var(--acc);font-weight:700}
+.jmap .pain{background:color-mix(in srgb,var(--pain) 5%,var(--panel))}
+.jmap .pain b{color:var(--pain);display:block;font-size:13.5px;margin-bottom:3px}
+.jmap .pain p,.jmap .fix p{margin:0;color:var(--muted);font-size:12.8px;line-height:1.5}
+.jmap .fix{background:color-mix(in srgb,var(--acc) 5%,var(--panel))}
+.jmap .fix b{color:var(--acc);display:block;font-size:13.5px;margin-bottom:3px}
+.jmap .tp{font-size:12px;color:var(--muted)}
+.jmap .tp code{font-size:11px}
+.jmap .curve{grid-column:2/-1;padding:0;height:190px;position:relative}
+.jmap .curve svg{position:absolute;inset:0;width:100%;height:100%}
+.jmap .rh.c{height:190px}
+.jmap .col-hot{background:color-mix(in srgb,var(--acc) 7%,var(--panel))!important}
+.jmap[data-mode="after"] .pain,.jmap[data-mode="after"] .rh.p{opacity:.28}
+.jmap[data-mode="before"] .fix,.jmap[data-mode="before"] .rh.f{opacity:.28}
+.curve .ln{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;transition:opacity .3s}
+.curve .ln.b{stroke:var(--pain)} .curve .ln.a{stroke:var(--acc)}
+.curve .dt.b{fill:var(--pain)} .curve .dt.a{fill:var(--acc)}
+.curve .zero{stroke:var(--line2);stroke-dasharray:4 5}
+.curve text{font-size:11.5px;fill:var(--muted);font-family:'Noto Sans KR',sans-serif}
+.curve .lbl-b{fill:var(--pain);font-weight:700}.curve .lbl-a{fill:var(--acc);font-weight:700}
+.jmap[data-mode="after"] .curve .b{opacity:.15}
+.jmap[data-mode="before"] .curve .a{opacity:.15}
+.insights{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px}
+.insights div{padding:20px 22px}
+.insights b{display:block;font-size:16px;margin:6px 0 4px}
+.insights p{margin:0;font-size:13.5px;color:var(--muted)}
+
+/* 원칙 */
+.probs{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.probs div{padding:22px 24px;background:var(--bg2);border-radius:var(--r)}
+.probs small{color:var(--pain);font-weight:700;font-size:12.5px}
+.probs b{display:block;font-size:18px;margin:4px 0 6px}
+.probs p{margin:0;color:var(--muted);font-size:14px}
+.down{text-align:center;color:var(--dim);font-size:22px;margin:10px 0}
+.prins{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.prins div{padding:22px 24px}
+.prins small{color:var(--acc);font-weight:800;font-size:13px}
+.prins b{display:block;font-size:18px;line-height:1.35;margin:6px 0 8px}
+.prins p{margin:0;color:var(--muted);font-size:13.5px}
+
+/* 배정 흐름 */
+.flow{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:22px;align-items:start}
+.steps{display:flex;flex-direction:column;gap:8px}
+.st{display:grid;grid-template-columns:38px 1fr;gap:12px;text-align:left;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:var(--panel);transition:.2s}
+.st:hover{border-color:var(--line2)}
+.st[aria-pressed="true"]{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 15%,transparent)}
+.st .n{width:32px;height:32px;border-radius:10px;background:var(--bg2);display:grid;place-items:center;font-weight:800;color:var(--acc)}
+.st[aria-pressed="true"] .n{background:var(--acc);color:var(--on)}
+.st.alt .n{color:var(--pain)}
+.st h4{margin:4px 0 2px;font-size:15.5px}
+.st p{margin:0;font-size:13px;color:var(--muted)}
+.viewer{position:sticky;top:84px}
+.viewer .shot{cursor:zoom-in}
+.viewer .shot img{max-height:470px;object-fit:contain}
+.mini{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.mini>div{padding:18px 20px}
+.mini h5{margin:0 0 10px;font-size:14px}
+table.t{width:100%;border-collapse:collapse;font-size:13.5px}
+table.t td,table.t th{padding:7px 0;border-bottom:1px solid var(--line);text-align:left}
+table.t tr:last-child td{border-bottom:0}
+table.t td:last-child{text-align:right;font-weight:700}
+.ex{display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+.ex div{background:var(--bg2);border-radius:12px;padding:10px 12px}
+.ex b{display:block}
+.ex span{color:var(--muted);font-size:12.5px}
+
+/* 점수 */
+.score{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:22px}
+.score>div{padding:24px 26px}
+.w{display:grid;grid-template-columns:86px 1fr 34px;gap:4px 12px;align-items:center;margin:12px 0}
+.w .lb{font-weight:700;font-size:14px}
+.w .bar{height:12px;background:var(--bg2);border-radius:6px;position:relative;overflow:hidden}
+.w .bar i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:6px;width:0;transition:width 1s cubic-bezier(.2,.8,.2,1)}
+.reveal.in .w .bar i{width:var(--w)}
+.w .d{grid-column:2/3;font-size:12.5px;color:var(--muted);margin-top:-2px}
+.w .bar.lt i{background:var(--acc2);opacity:.75}
+.w .v{font-weight:800;text-align:right;color:var(--acc)}
+.rules{margin:16px 0 0;padding-left:18px;font-size:13.5px;color:var(--muted)}
+table.rel td{padding:9px 0}
+table.rel td:last-child{font-weight:800}
+.neg{color:var(--pain)} .pos{color:var(--acc)}
+
+/* 상황별 경로 */
+.router{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:20px}
+.reqs{display:flex;flex-direction:column;gap:8px}
+.req{text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:13px 16px;font-size:14.5px;display:flex;justify-content:space-between;gap:10px;align-items:center;transition:.2s}
+.req small{color:var(--dim);font-size:12px;white-space:nowrap}
+.req[aria-pressed="true"]{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 14%,transparent)}
+.route{padding:26px 28px}
+.route h4{margin:0 0 4px;font-size:21px}
+.route>p{margin:0;color:var(--muted);font-size:14px}
+.lane{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:20px 0}
+.lane .c{padding:8px 14px;border-radius:999px;font-size:13px;background:var(--bg2);opacity:0;transform:translateY(6px);transition:.35s}
+.lane .c.on{opacity:1;transform:none}
+.lane .c.who{background:var(--acc-soft);color:var(--acc);font-weight:700}
+.lane .ar{color:var(--dim)}
+.route .meta{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13.5px;border-top:1px solid var(--line);padding-top:14px}
+.route .meta dt{color:var(--dim)} .route .meta dd{margin:0}
+.comp{height:8px;border-radius:4px;background:var(--bg2);overflow:hidden;margin-top:6px}
+.comp i{display:block;height:100%;background:var(--acc);width:0;transition:width .6s}
+.prio{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.prio>div{display:flex;gap:14px;align-items:center;padding:12px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--line);font-size:14px}
+.prio .lv{font-weight:800;color:var(--acc);width:18px}
+.prio small{display:block;color:var(--muted);font-size:12.5px}
+
+/* 9단계 · 문서 개선 */
+.rings{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ring{padding:22px 24px}
+.ring h5{margin:0 0 12px;font-size:15px}
+.ring h5 span{color:var(--muted);font-weight:500;font-size:13px;margin-left:6px}
+.ring ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.ring li{display:grid;grid-template-columns:28px 1fr;gap:10px;font-size:13.5px;align-items:start;padding:8px 10px;border-radius:12px;background:var(--bg2)}
+.ring li b{display:block;font-size:14px}
+.ring li span{color:var(--muted)}
+.ring li i{font-style:normal;width:24px;height:24px;border-radius:8px;background:var(--panel);display:grid;place-items:center;font-weight:800;color:var(--acc);font-size:12.5px}
+.back{text-align:center;color:var(--muted);font-size:13.5px;margin-top:12px}
+.docs2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+
+/* 지표 */
+.metrics{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:18px}
+.metrics>div{padding:24px 26px}
+.big{font-size:44px;font-weight:900;color:var(--acc);letter-spacing:-.04em;line-height:1.1}
+.readorder{display:flex;flex-direction:column;gap:8px;margin-top:12px;font-size:14px}
+.readorder div{background:var(--bg2);border-radius:12px;padding:10px 14px}
+.readorder b{color:var(--acc)}
+
+/* 판단 */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.limits{display:flex;flex-direction:column;gap:8px}
+.limit{display:grid;grid-template-columns:1fr auto;gap:12px;padding:13px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--line);font-size:14px;align-items:center}
+.limit s{color:var(--muted);text-decoration-color:var(--dim)}
+.limit span{color:var(--acc);font-weight:600;text-align:right;font-size:13.5px}
+.next{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.next div{padding:16px 18px;font-size:13.5px;color:var(--muted)}
+.next b{display:block;color:var(--text);font-size:14.5px;margin-bottom:4px}
+
+footer{background:var(--bg2);padding:40px 28px;text-align:center;color:var(--muted);font-size:13px;line-height:1.9}
+
+dialog#lb{border:0;padding:0;background:transparent;max-width:min(1200px,94vw);max-height:94vh;overflow:visible}
+dialog#lb::backdrop{background:rgba(10,12,20,.66);backdrop-filter:blur(3px)}
+dialog#lb img{display:block;max-width:100%;max-height:86vh;border-radius:12px;box-shadow:0 30px 80px -20px #000;margin:0 auto}
+dialog#lb p{margin:10px 0 0;color:#fff;text-align:center;font-size:13.5px}
+
+@media (max-width:1000px){
+  .changes{grid-template-columns:1fr 1fr 1fr}.probs,.insights{grid-template-columns:1fr 1fr}
+  .chg.big{grid-template-columns:1fr;gap:6px}
+  .prins,.next{grid-template-columns:1fr 1fr}
+  .flow,.score,.router,.metrics,.two,.rings,.docs2{grid-template-columns:1fr}
+  .viewer{position:static}
+  .persona{grid-template-columns:auto 1fr}.persona .goal{grid-column:1/-1;max-width:none}
+}
+@media (max-width:640px){
+  section{padding:84px 16px}
+  nav.top{padding:10px 16px}
+  nav.top ul li:not(:last-child){display:none}
+  .pivot{grid-template-columns:1fr}.pivot .arrow{transform:rotate(90deg);text-align:center}
+  .changes,.probs,.insights,.prins,.next,.mini{grid-template-columns:1fr}
+  .chg.big{grid-column:auto}
+  .shots3{grid-template-columns:1fr}
+  .limit{grid-template-columns:1fr}.limit span{text-align:left}
+}
+/* 역할 */
+.roles{overflow-x:auto}
+table.rt{width:100%;min-width:860px;border-collapse:separate;border-spacing:0;font-size:13.5px}
+table.rt th,table.rt td{padding:12px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;transition:background .25s,opacity .25s}
+table.rt thead th{font-size:13px;color:var(--muted);background:var(--bg2);position:sticky;top:0}
+table.rt tbody th{font-weight:800;white-space:nowrap;width:130px}
+table.rt tr:last-child td,table.rt tr:last-child th{border-bottom:0}
+table.rt td.dec{color:var(--acc);font-weight:700}
+table.rt td.dash{color:var(--dim)}
+table.rt .k{display:inline-block;font-size:11px;font-weight:700;padding:0 6px;border-radius:5px;margin-left:4px;background:var(--bg2);color:var(--muted);vertical-align:1px}
+table.rt .k.d{background:var(--acc-soft);color:var(--acc)}
+.roles[data-col] td{opacity:.35}
+.roles[data-col="1"] td:nth-child(2),.roles[data-col="2"] td:nth-child(3),.roles[data-col="3"] td:nth-child(4),.roles[data-col="4"] td:nth-child(5){opacity:1;background:color-mix(in srgb,var(--acc) 6%,var(--panel))}
+/* 보전 */
+.comp2{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:18px}
+.comp2>div{padding:24px 26px}
+.tl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:6px 0 10px}
+.tl button{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:12px 10px;text-align:left;font-size:13px;transition:.2s}
+.tl button b{display:block;font-size:14px}
+.tl button span{color:var(--muted);font-size:12px}
+.tl button[aria-pressed="true"]{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 14%,transparent)}
+.pct{display:flex;align-items:baseline;gap:12px;margin-top:16px}
+.pct .big{font-size:64px}
+.pct p{margin:0;color:var(--muted);font-size:14px}
+.gauge{height:12px;border-radius:6px;background:var(--bg2);overflow:hidden;margin:10px 0 6px}
+.gauge i{display:block;height:100%;width:0;background:var(--acc);transition:width .6s cubic-bezier(.2,.8,.2,1)}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--dim)}
+.rl{display:flex;flex-direction:column;gap:10px}
+.rl div{background:var(--bg2);border-radius:14px;padding:14px 16px;font-size:13.5px}
+.rl b{display:block;margin-bottom:4px;font-size:14.5px}
+.rl ul{margin:0;padding-left:18px;color:var(--muted)}
+.shots2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+/* 현장 */
+.day{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.day .shot img{max-height:420px;object-fit:contain}
+.day .shot small b{display:block;font-size:14px}
+/* 문서 개선 */
+.sig{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;counter-reset:s}
+.sig div{padding:18px 18px;position:relative}
+.sig small{color:var(--acc);font-weight:800;font-size:12px}
+.sig b{display:block;font-size:15.5px;margin:4px 0 6px;line-height:1.35}
+.sig p{margin:0;font-size:13px;color:var(--muted)}
+.sig div:not(:last-child)::after{content:"→";position:absolute;right:-12px;top:50%;transform:translateY(-50%);color:var(--dim);font-weight:800}
+.paths{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.paths div{padding:18px 20px}
+.paths b{display:block;font-size:15px;margin-bottom:4px}
+.paths p{margin:0;color:var(--muted);font-size:13.5px}
+/* 알림 */
+.atbl{overflow-x:auto}
+table.al{width:100%;min-width:760px;border-collapse:collapse;font-size:13.5px}
+table.al th,table.al td{padding:11px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.al thead th{font-size:12.5px;color:var(--muted);background:var(--bg2)}
+table.al tbody th{white-space:nowrap}
+table.al tr.hide{display:none}
+table.al .who{white-space:nowrap}
+.aprin{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+.aprin div{padding:18px 20px}
+.aprin small{color:var(--acc);font-weight:800;font-size:12.5px}
+.aprin b{display:block;font-size:15.5px;margin:4px 0}
+.aprin p{margin:0;color:var(--muted);font-size:13.5px}
+/* 참고 지표 */
+.ref{overflow-x:auto;margin-top:14px}
+table.rf{width:100%;min-width:760px;border-collapse:collapse;font-size:13.5px}
+table.rf th,table.rf td{padding:11px 16px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.rf thead th{font-size:12.5px;color:var(--muted);background:var(--bg2)}
+table.rf tbody th{white-space:nowrap}
+table.rf td:last-child{color:var(--acc);font-weight:600}
+/* 데이터·기술 */
+details.more{border:1px solid var(--line);border-radius:var(--r);background:var(--panel);box-shadow:var(--card)}
+details.more summary{cursor:pointer;list-style:none;padding:20px 26px;font-weight:800;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::after{content:"+";font-size:24px;color:var(--acc);font-weight:500}
+details.more[open] summary::after{content:"−"}
+details.more .in2{padding:0 26px 26px}
+.dcalc{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0 22px}
+.dcalc div{background:var(--bg2);border-radius:14px;padding:14px 16px;font-size:13.5px}
+.dcalc b{display:block;font-size:14px}
+.dcalc span{color:var(--muted)}
+.tech{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tech div{border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.tech small{color:var(--acc);font-weight:800}
+.tech b{display:block;font-size:15px;margin:2px 0 4px}
+.tech p{margin:0;color:var(--muted);font-size:13px}
+.stack{font-size:13.5px;color:var(--muted);margin:18px 0 0}
+.stack b{color:var(--text)}
+/* 허브 링크 */
+.ring li a{text-decoration:none;display:contents}
+.ring li:hover{background:var(--acc-soft)}
+.ring li .go{grid-column:2;font-size:12px;color:var(--acc);font-weight:700}
+@media (max-width:1000px){
+  .comp2{grid-template-columns:1fr}.sig{grid-template-columns:1fr 1fr}.sig div::after{display:none}
+  .day,.aprin,.dcalc,.tech{grid-template-columns:1fr 1fr}
+}
+@media (max-width:640px){
+  .tl{grid-template-columns:1fr 1fr}
+  .seg{display:flex;flex-wrap:wrap}.seg button{padding:8px 12px}.day,.aprin,.dcalc,.tech,.sig,.paths,.shots2{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<nav class="top" aria-label="장 이동">
+  <a class="brand" href="#hero"><i></i>MatchDesk</a>
+  <ul>
+    <li><a href="#journey">여정</a></li><li><a href="#principles">원칙</a></li><li><a href="#loop">설계</a></li><li><a href="#flow">배정</a></li><li><a href="#comp">보전</a></li><li><a href="#field">현장</a></li><li><a href="#pivot">변화</a></li><li><a href="#metrics">지표</a></li><li><a href="#decisions">판단</a></li>
+    <li><a class="cta" href="https://matchdesk-orcin.vercel.app">써 보기 ↗</a></li>
+  </ul>
+</nav>
+
+<!-- 첫 화면 -->
+<section id="hero">
+  <div>
+    <div class="eyebrow">MatchDesk · 운영 설계</div>
+    <h1>맞는 통역사를,<br><em>제때</em></h1>
+    <p>늘어나는 의료통역 요청을 받고, 맡기고, 빠지면 메우는 구조. 실제 현직자 피드백을 듣고 고객부터 다시 설계함</p>
+    <div class="chips">
+      <div><b>201만 명</b>2025년 외국인 환자 (2년 새 3배+)</div>
+      <div><b>2~10분</b>짧게 모집</div>
+      <div><b>7개</b>점수 기준 · 100점</div>
+      <div><b>2명</b>예비 순서</div>
+    </div>
+    <div class="links">
+      <a href="https://matchdesk-orcin.vercel.app">직접 써 보기 ↗</a>
+      <a href="https://github.com/vivianakim/matchdesk/blob/main/docs/presentation/MatchDesk_%EC%9A%B4%EC%98%81%EC%84%A4%EA%B3%84%EB%8F%84.pdf">운영 설계도 PDF ↗</a>
+      <a href="https://github.com/vivianakim/matchdesk">GitHub ↗</a>
+    </div>
+  </div>
+</section>
+
+<!-- 고객여정지도 -->
+<section id="journey">
+  <div class="eyebrow reveal">Part 1 · Customer Journey</div>
+  <h2 class="reveal">고객은 병원. 통역을 구하는 병원의 여정</h2>
+  <p class="lead reveal">통역을 요청하고 비용을 책임지는 쪽은 병원. 외국인 환자를 맡은 병원 담당자가 통역사를 구하는 과정을 여섯 단계로 나누고, 기존 방식의 페인포인트와 MatchDesk가 바꾸는 지점을 겹쳐 봄</p>
+  <div class="persona card reveal">
+    <div class="av">병원</div>
+    <div><h3>병원 국제진료 코디네이터</h3><p>외국인 환자 예약을 받고, 시술 일정에 맞춰 통역사를 구함. 병원 전용 화면 없이 온라인 요청·전화로 요청한다고 가정</p></div>
+    <div class="goal"><b>목표</b>환자가 통역 없이 진료실에 들어가는 일이 없도록. 취소 비용은 미리 알 수 있게</div>
+  </div>
+  <div class="seg reveal" role="group" aria-label="여정 보기">
+    <button type="button" data-v="before" aria-pressed="false">기존 방식</button>
+    <button type="button" data-v="after" aria-pressed="false">MatchDesk 이후</button>
+    <button type="button" data-v="both" aria-pressed="true">함께 보기</button>
+  </div>
+  <div class="jwrap reveal"><div class="jmap" id="jmap" data-mode="both"></div></div>
+  <p class="note">※ 기존 방식은 현직자 피드백과 가정을 바탕으로 정리한 것으로, 실제 병원 조사는 아님. 감정 곡선은 단계별 상대 비교. 열을 누르면 그 단계가 강조됨</p>
+  <div class="insights">
+    <div class="card reveal"><span class="tag t-pain">가장 아픈 순간</span><b>④ 진료 당일 펑크</b><p>환자가 통역 없이 진료실에 들어가는 순간이 실패. 그래서 메인 지표를 미배정률로 정함</p></div>
+    <div class="card reveal"><span class="tag t-pain">가장 자주 아픈 곳</span><b>② 누가 올지 모르는 기다림</b><p>먼저 답한 소수에게 일이 몰리고, 그 사람이 빠지면 구멍. 짧은 모집과 점수 확정, 예비 순서로 메움</p></div>
+    <div class="card reveal"><span class="tag t-acc">고객이 바뀌면 생기는 것</span><b>⑤ 취소 비용 규칙</b><p>환자가 고객일 땐 없던 질문. 비용을 내는 병원 기준으로 시점별 보전 비율을 정하고 미리 보여 줌</p></div>
+  </div>
+</section>
+
+<!-- 원칙 -->
+<section id="principles">
+  <div class="eyebrow reveal">Problems → Principles</div>
+  <h2 class="reveal">속도·쏠림·펑크, 세 가지를 함께 다루는 구조</h2>
+  <p class="lead reveal">이 일의 실패는 환자가 통역 없이 진료실에 들어가는 순간. 그 순간을 막으면서 일이 고르게 돌아가도록 네 가지 원칙을 정함</p>
+  <div class="probs">
+    <div class="reveal"><small>문제 1 · 속도</small><b>급한 요청이 대부분</b><p>후보를 비교해 한 명씩 제안하면 늦음. 현장에선 전원에게 보내고 먼저 수락한 사람이 맡음</p></div>
+    <div class="reveal"><small>문제 2 · 쏠림</small><b>선착순은 소수에게 몰림</b><p>빨리 누르는 소수가 많이 맡음. 한두 명이 빠지면 배정 전체가 흔들림</p></div>
+    <div class="reveal"><small>문제 3 · 신뢰</small><b>펑크와 취소</b><p>프리랜서라 페널티를 주기 어려움. 병원 취소·환자 노쇼 때는 통역사의 시간도 지켜야 함</p></div>
+  </div>
+  <div class="down">↓</div>
+  <div class="prins">
+    <div class="card reveal"><small>원칙 1</small><b>속도는 선착순처럼,<br>확정은 점수로</b><p>대상 전원에게 바로 알리고 짧게 지원받음. 마감 때 업무량 균형이 든 점수로 1위 확정</p></div>
+    <div class="card reveal"><small>원칙 2</small><b>빠지면<br>바로 메움</b><p>2·3위를 예비로 둠. 확정 후 취소·펑크 땐 예비 1순위가 자동으로 이어받음</p></div>
+    <div class="card reveal"><small>원칙 3</small><b>규칙으로 설명하고,<br>운영자는 예외만</b><p>점수·답변 초안·보전 비율 모두 규칙. 운영자는 예외만 판단하고 사유를 남김</p></div>
+    <div class="card reveal"><small>원칙 4</small><b>기록은 문서로,<br>바뀌면 확인까지</b><p>반복되는 예외는 문서를 고칠 후보. 바뀐 기준은 공지하고 통역사별 확인까지 봄</p></div>
+  </div>
+</section>
+
+<!-- 9단계 구조 -->
+<section id="loop">
+  <div class="eyebrow reveal">Part 2 · Operating Loop</div>
+  <h2 class="reveal">매일 도는 고리와, 기록이 쌓이면 도는 고리</h2>
+  <p class="lead reveal">1~5는 요청마다 빠짐없이 도는 고리, 6~9는 기록이 쌓일수록 도는 고리. 뒤쪽에서 고친 문서가 다음 날 앞쪽 일을 가볍게 함</p>
+  <div class="rings">
+    <div class="ring card reveal"><h5>매일 · 빠짐없이<span>요청마다</span></h5><ol>
+      <li><a href="#flow"><i>1</i><div><b>요청 접수</b><span>병원 온라인 요청 + 운영자 입력. 경로 기록, 긴급도 색</span></div></a></li>
+      <li><a href="#flow"><i>2</i><div><b>모집·확정</b><span>모두에게 알리고 짧게 모집. 1위 확정, 2·3위 예비</span></div></a></li>
+      <li><a href="#field"><i>3</i><div><b>전날 확인</b><span>18시 확인 요청, 21시 미확인이면 운영자가 예비에게 연락</span></div></a></li>
+      <li><a href="#field"><i>4</i><div><b>현장</b><span>체크인·체크아웃. 누락이면 알림, 빠지면 예비가 이어받음</span></div></a></li>
+      <li><a href="#field"><i>5</i><div><b>이슈 처리</b><span>가이드북 먼저, 남은 것만 운영자. 규정대로 / 예외 + 사유</span></div></a></li>
+    </ol></div>
+    <div class="ring card reveal"><h5>쌓일수록 · 구조로<span>기록이 모이면</span></h5><ol>
+      <li><a href="#docs"><i>6</i><div><b>신호 집계</b><span>예외 적용 · 초안 수정 · 초안 없음. 같은 유형 3회면 개선 후보</span></div></a></li>
+      <li><a href="#docs"><i>7</i><div><b>모아 읽고 판단</b><span>가이드북 / 매뉴얼 / 둘 다 / 반영 안 함 (이유 한 줄)</span></div></a></li>
+      <li><a href="#docs"><i>8</i><div><b>변경 등록</b><span>덮어쓰지 않음. 이유 필수, 전·후 비교, 시행 시각, 알림 대상</span></div></a></li>
+      <li><a href="#docs"><i>9</i><div><b>공지·확인</b><span>통역사 앱 공지 → "확인했어요". 미확인자에게 한 번 더</span></div></a></li>
+    </ol></div>
+  </div>
+  <p class="back reveal">↺ 고친 가이드북은 다음 보고 때 먼저 보여 줘서, 같은 문의가 운영자에게 덜 옴. 단계를 누르면 해당 설명으로 이동</p>
+</section>
+
+<!-- 역할 -->
+<section id="roles">
+  <div class="eyebrow reveal">Roles</div>
+  <h2 class="reveal">병원은 요청, 운영자는 예외 판단, 반복은 시스템</h2>
+  <p class="lead reveal">결정은 운영 매니저 한 곳에 모으고, 시스템은 반복 작업만 맡음. 위의 이름을 누르면 그 사람이 하는 일만 보임</p>
+  <div class="seg reveal" role="group" aria-label="역할 강조" id="roleSeg">
+    <button type="button" data-v="0" aria-pressed="true">전체</button>
+    <button type="button" data-v="1" aria-pressed="false">병원</button>
+    <button type="button" data-v="2" aria-pressed="false">운영 매니저</button>
+    <button type="button" data-v="3" aria-pressed="false">통역사</button>
+    <button type="button" data-v="4" aria-pressed="false">MatchDesk (자동)</button>
+  </div>
+  <div class="roles card reveal" id="roles2"><table class="rt"><thead><tr><th>업무</th><th>병원</th><th>운영 매니저</th><th>통역사</th><th>MatchDesk (자동)</th></tr></thead><tbody></tbody></table></div>
+  <p class="note"><span style="color:var(--acc);font-weight:700">보라 글씨</span>는 결정 (최종 판단하고 책임짐) · 실행은 직접 함 · 시작은 일을 시작함. 병원은 별도 화면 없이 파트너 채널로 요청·문의한다고 가정</p>
+</section>
+
+<!-- 배정 흐름 -->
+<section id="flow">
+  <div class="eyebrow reveal">Assignment</div>
+  <h2 class="reveal">짧게 모집하고, 마감 때 점수로 확정</h2>
+  <p class="lead reveal">먼저 누른 사람이 아니라 점수 1위가 맡음. 선착순의 속도는 지키면서 쏠림을 줄이고, 2·3위는 예비로 남겨 빠질 때 바로 메움. 단계를 누르면 실제 화면이 바뀜</p>
+  <div class="flow">
+    <div>
+      <div class="steps" id="steps"></div>
+      <div class="mini">
+        <div class="card"><h5>모집 시간 <span class="tag t-assume">가정</span></h5>
+          <table class="t"><tr><td>24시간 이상 남음</td><td>10분</td></tr><tr><td>3~24시간</td><td>5분</td></tr><tr><td>1~3시간</td><td>2분</td></tr><tr><td>1시간 미만</td><td>첫 지원자 바로 확정</td></tr></table></div>
+        <div class="card"><h5>운영자의 예외 두 가지</h5>
+          <div class="ex"><div><b>지금 마감하고 1위 확정</b><span>기다릴 시간이 없을 때</span></div><div><b>이 사람으로 확정 (예외)</b><span>1위가 아닌 사람이 필요할 때</span></div></div></div>
+      </div>
+    </div>
+    <div class="viewer"><button type="button" class="shot" id="flowShot"><img alt="" id="flowImg"><small id="flowCap"></small></button></div>
+  </div>
+</section>
+
+<!-- 점수 -->
+<section id="score">
+  <div class="eyebrow reveal">Scoring</div>
+  <h2 class="reveal">왜 1위인지 설명할 수 있는 점수</h2>
+  <p class="lead reveal">AI 없이 7개 항목, 100점 규칙으로 계산. 가중치는 설정에서 조절하고, 추천 이유는 기여가 큰 순서로 붙음 (예: "쁘띠 통역 5회 경험, 이 병원 3회 방문, 이번 주 배정 1건")</p>
+  <div class="score">
+    <div class="card reveal" id="weights">
+      <h3 style="margin:0 0 6px;font-size:17px">점수 기준 7개</h3>
+      <ul class="rules">
+        <li>수술 시술은 S·A 등급만 대상</li>
+        <li>환자가 이 병원 첫 방문이면 방문 경험자 +5점 (총점 100 상한)</li>
+        <li>병원 과가 아니라 세부 분야 22개로 매칭 (방법 → 부위 순)</li>
+      </ul>
+    </div>
+    <div class="card reveal">
+      <h3 style="margin:0 0 4px;font-size:17px">신뢰도 · 페널티 대신 순서에 반영 <span class="tag t-assume">가정</span></h3>
+      <p style="margin:0 0 8px;color:var(--muted);font-size:13.5px">최근 90일, 100점에서 시작. 확정·예비 순서에만 반영하고 일감을 빼앗거나 배정을 막지 않음</p>
+      <table class="t rel">
+        <tr><td>펑크</td><td class="neg">−20</td></tr>
+        <tr><td>확정 후 취소 · 시작 24시간 이내</td><td class="neg">−10</td></tr>
+        <tr><td>확정 후 취소 · 그 전</td><td class="neg">−4</td></tr>
+        <tr><td>늦은 체크인</td><td class="neg">−3</td></tr>
+        <tr><td>제시간에 마친 통역 10건마다</td><td class="pos">+2 회복</td></tr>
+        <tr><td>모집에 지원하지 않음</td><td>감점 없음</td></tr>
+      </table>
+      <p class="note">점수는 저장하지 않고 기록에서 매번 계산. 통역사도 앱에서 자기 점수와 감점 기록, 계산 방법을 봄. 확정 취소 전에 감점을 미리 보여 줌</p>
+    </div>
+  </div>
+</section>
+
+<!-- 보전 -->
+<section id="comp">
+  <div class="eyebrow reveal">Cancellation</div>
+  <h2 class="reveal">병원이 책임지고, 시작이 가까울수록 많이 보전</h2>
+  <p class="lead reveal">고객이 병원으로 바뀌며 새로 생긴 규칙. 비용은 요청한 병원이 책임지고, 통역사가 비워 둔 시간은 지킴. 일찍 알릴수록 병원 부담이 줄어 미리 알리게 됨</p>
+  <div class="comp2">
+    <div class="card reveal">
+      <h3 style="margin:0 0 4px;font-size:17px">예시 · 내일 14시 일본어 통역 <span class="tag t-assume">가정</span></h3>
+      <p style="margin:0 0 12px;color:var(--muted);font-size:13.5px">확정된 통역사가 있을 때, 언제 취소되는지 골라 보기</p>
+      <div class="tl" id="tl"></div>
+      <div class="pct"><div class="big" id="pctN">50%</div><p id="pctT"></p></div>
+      <div class="gauge"><i id="pctG"></i></div>
+      <div class="axis"><span>← 일찍 알릴수록 병원 부담 적음</span><span>시작에 가까울수록 많이 보전 →</span></div>
+    </div>
+    <div class="rl reveal">
+      <div><b>처리 흐름 · 운영자가 처리하면 바로 알림</b><ul><li>확정된 요청에서 병원 취소 / 환자 노쇼 선택, 사유 입력</li><li>확인 창에서 적용 규칙과 보전 비율을 미리 보여 줌</li><li>확정된 통역사에게 보전 비율과 함께 알림</li></ul></div>
+      <div><b>규칙 · 비율은 설정값, 원칙은 고정</b><ul><li>당일 ≥ 전날 ≥ 그보다 전 순서만 허용</li><li>확정된 통역사가 없으면 보전할 사람이 없어 0%</li><li>날짜는 서울 시각 기준</li></ul></div>
+      <div><b>범위 · 정산은 하지 않고 기록만</b><ul><li>보전 비율과 대상 통역사만 요청에 기록</li><li>대시보드에서 건수와 보전 정도(전액·일부·없음)</li><li>환자 노쇼 비용은 병원이 예약금 등으로 관리할 영역</li></ul></div>
+    </div>
+  </div>
+  <div class="shots2">
+    <button type="button" class="shot reveal" data-src="ops/a-cancel.webp" data-cap="병원 취소 확인 창 · 적용 규칙과 보전 비율 미리 보기"><img src="ops/a-cancel.webp" alt="병원 취소 확인 창" style="max-height:300px;object-fit:cover;object-position:top"><small><b>확인 창</b> 처리 전에 적용 규칙과 비율을 미리 보여 줌</small></button>
+    <button type="button" class="shot reveal" data-src="ops/a-settings.webp" data-cap="설정 · 점수 가중치, 보전 비율, 알림 기준 시간"><img src="ops/a-settings.webp" alt="설정 화면" style="max-height:300px;object-fit:cover;object-position:top"><small><b>설정</b> 보전 비율·가중치·알림 기준을 바꿈</small></button>
+  </div>
+</section>
+
+<!-- 현장·이슈 -->
+<section id="field">
+  <div class="eyebrow reveal">On Site</div>
+  <h2 class="reveal">현장은 앱으로, 반복 문의는 보고 전에 걸러냄</h2>
+  <p class="lead reveal">통역사의 하루는 확인 → 도착 → 종료. 보고하려 하면 그 유형의 가이드북을 먼저 보여 주고, 거기서 해결되면 운영자에게 가지 않음</p>
+  <div class="day">
+    <button type="button" class="shot reveal" data-src="ops/a-int-schedule.webp" data-cap="통역사 앱 · 전날 18시 일정 확인 요청"><span class="tag t-acc lbl">1 · 전날 18시</span><img src="ops/a-int-schedule.webp" alt="통역사 앱 일정 확인"><small><b>일정 확인</b>21시까지 없으면 운영자에게 알림 (예비 1순위 이름 포함)</small></button>
+    <button type="button" class="shot reveal" data-src="ops/a-int-field.webp" data-cap="통역사 앱 · 병원 도착 체크인과 종료 체크아웃"><span class="tag t-acc lbl">2·3 · 당일</span><img src="ops/a-int-field.webp" alt="통역사 앱 체크인"><small><b>체크인 · 체크아웃</b>시작 30분 전까지 체크인 없으면 운영자 알림. 체크아웃의 실제 소요시간은 시술별 기본 시간 보정 근거</small></button>
+    <button type="button" class="shot reveal" data-src="ops/a-int-deflect.webp" data-cap="통역사 앱 · 보고 전 가이드북. 유형만 고르면 해결책을 먼저 보여 줌"><span class="tag t-acc lbl">이슈</span><img src="ops/a-int-deflect.webp" alt="보고 전 가이드북"><small><b>보고 전 가이드북</b>유형만 고르면 해결책을 먼저 보여 줌. 남은 것만 이슈함으로</small></button>
+  </div>
+  <h3 class="sub reveal">이슈 판단의 순서 · 충돌하면 위가 이김 <span class="tag t-assume">가정</span></h3>
+  <div class="prio reveal">
+    <div><span class="lv">1</span><div>환자 안전<small>의료 문제가 의심되면 보고보다 의료진 연결이 먼저</small></div></div>
+    <div><span class="lv">2</span><div>의료 판단은 의료진<small>모르는 용어는 추측하지 않고 확인 후 전달</small></div></div>
+    <div><span class="lv">3</span><div>기본 규정<small>운영자 매뉴얼의 유형별 규정</small></div></div>
+    <div><span class="lv">4</span><div>운영자 예외 판단<small>규정이 환자 경험을 해칠 때. 사유 필수</small></div></div>
+    <div><span class="lv">5</span><div>효율과 자동화<small>판단이 필요 없는 일만 시스템에</small></div></div>
+  </div>
+</section>
+
+<!-- 상황별 경로 -->
+<section id="routes">
+  <div class="eyebrow reveal">Situations</div>
+  <h2 class="reveal">상황마다 어디로 흐르고, 누구에게 알리나</h2>
+  <p class="lead reveal">같은 툴이어도 상황에 따라 움직이는 곳이 다름. 운영자 손이 덜 가는 경로가 먼저. 상황을 골라 보기. 알림은 앱 안에서, 받아야 할 사람에게만 보냄</p>
+  <div class="router reveal">
+    <div class="reqs" id="reqs"></div>
+    <div class="route card" id="route"></div>
+  </div>
+  <h3 class="sub reveal">알림 체계 · 놓치면 안 되는 순간 9가지</h3>
+  <div class="seg reveal" role="group" aria-label="받는 사람으로 거르기" id="alSeg">
+    <button type="button" data-v="all" aria-pressed="true">전체</button>
+    <button type="button" data-v="op" aria-pressed="false">운영자</button>
+    <button type="button" data-v="int" aria-pressed="false">통역사</button>
+  </div>
+  <div class="atbl card reveal"><table class="al" id="alTbl"><thead><tr><th>상황</th><th>기준</th><th>받는 사람</th><th>받고 나서 하는 일</th></tr></thead><tbody></tbody></table></div>
+  <p class="note">운영자는 오른쪽 아래 카드와 종 아이콘 목록, 통역사는 화면 위쪽 배너로 받음. 미배정·체크인 누락 기준 시간은 설정에서 바꿈. 푸시는 다음 단계</p>
+  <div class="aprin">
+    <div class="card reveal"><small>원칙 1</small><b>받아야 할 사람에게만</b><p>모집 알림은 거른 대상에게만, 변경 공지는 고른 대상에게만</p></div>
+    <div class="card reveal"><small>원칙 2</small><b>다음 행동이 함께 붙음</b><p>미확인 알림엔 예비 1순위 이름, 취소 알림엔 사유와 예비 승격 여부</p></div>
+    <div class="card reveal"><small>원칙 3</small><b>밖이 아니라 앱 안에서</b><p>외부 메신저로 보내지 않아 누가 받고 확인했는지 기록이 남음</p></div>
+  </div>
+</section>
+
+<!-- 문서 개선 -->
+<section id="docs">
+  <div class="eyebrow reveal">Docs Loop</div>
+  <h2 class="reveal">반복되는 예외로 문서를 고치고, 바뀐 기준은 확인까지 봄</h2>
+  <p class="lead reveal">문서는 읽는 사람 기준 두 개뿐: 통역사 가이드북(앱·PDF, 한/영)과 운영자 매뉴얼. FAQ는 가이드북 "자주 묻는 상황" 장으로 합침</p>
+  <div class="sig">
+    <div class="card reveal"><small>6 · 신호</small><b>세 가지를 셈</b><p>예외 적용 · 초안 고쳐 보냄 · 초안 없음. 이슈 유형 단위로</p></div>
+    <div class="card reveal"><small>6 · 개선 후보</small><b>같은 유형 3회</b><p>문장 비교나 AI 분류 없이 유형으로 셈. 이슈함에 배너</p></div>
+    <div class="card reveal"><small>7 · 판단</small><b>모아 읽고 고를 곳</b><p>가이드북 / 매뉴얼 / 둘 다 / 반영 안 함 (이유 한 줄)</p></div>
+    <div class="card reveal"><small>8 · 변경 등록</small><b>덮어쓰지 않음</b><p>이유 필수, 전·후와 바뀐 단어 강조, 시행 시각, 알림 대상</p></div>
+    <div class="card reveal"><small>9 · 공지·확인</small><b>누가 아직 모르는지</b><p>앱 공지 → "확인했어요". 확인률, 미확인자에게 한 번 더</p></div>
+  </div>
+  <div class="paths">
+    <div class="card reveal"><span class="tag t-mute">경로 1</span><b style="margin-top:8px">정책 변경</b><p>매뉴얼·가이드북에서 직접 고침. 이유는 직접 작성</p></div>
+    <div class="card reveal"><span class="tag t-acc">경로 2</span><b style="margin-top:8px">현장 데이터</b><p>개선 후보(신호 3회)에서 고침. 이유는 후보 요약으로 채움. 두 경로 모두 같은 창, 같은 이력</p></div>
+  </div>
+  <div class="shots2">
+    <button type="button" class="shot reveal" data-src="ops/a-tickets.webp" data-cap="문의·이슈함 · 유형별 체크리스트, 답변 초안, 개선 후보 배너"><img src="ops/a-tickets.webp" alt="문의·이슈함" style="max-height:320px;object-fit:cover;object-position:top"><small><b>6·7 · 이슈함</b> 답변 초안과 같은 유형 3회 개선 후보 배너</small></button>
+    <button type="button" class="shot reveal" data-src="ops/a-changes.webp" data-cap="변경 이력 · 운영 기준 변경 공지와 통역사 확인률"><img src="ops/a-changes.webp" alt="변경 이력과 확인률" style="max-height:320px;object-fit:cover;object-position:top"><small><b>8·9 · 변경 이력과 확인률</b> 예: 24 / 30명 확인, 미확인 6명에게 한 번 더</small></button>
+  </div>
+</section>
+
+<!-- 피드백 후 변화 -->
+<section id="pivot">
+  <div class="eyebrow reveal">Part 3 · After Feedback</div>
+  <h2 class="reveal">피드백 한 번으로, 고객부터 다시 설계함</h2>
+  <p class="lead reveal">실제 의료통역 운영 업무를 하는 현직자에게 만든 툴을 보여 주고 피드백을 받음. 툴이 푸는 문제 자체가 바뀜. 위에서 본 설계가 어디서 바뀌었는지 전과 후로 비교</p>
+  <div class="pivot reveal">
+    <div class="side was"><small>처음</small><b>가장 잘 맞는 사람을<br>고르는 툴</b></div>
+    <div class="arrow">→</div>
+    <div class="side now"><small>피드백 후</small><b>급한 요청을 빠르고<br>고르게 채우는 툴</b></div>
+  </div>
+  <div class="seg reveal" role="group" aria-label="피드백 전후 보기">
+    <button type="button" data-v="before" aria-pressed="false">피드백 전</button>
+    <button type="button" data-v="after" aria-pressed="true">피드백 후</button>
+  </div>
+  <div class="changes" id="changes" data-mode="after"></div>
+
+  <h3 class="sub reveal">같은 화면, 피드백 전과 후 <span class="tag t-mute">토글과 함께 바뀜 · 누르면 크게</span></h3>
+  <div class="shots3" id="shots3"></div>
+</section>
+
+<!-- 지표 -->
+<section id="metrics">
+  <div class="eyebrow reveal">Part 4 · Metrics</div>
+  <h2 class="reveal">메인은 미배정률, 나머지는 원인을 찾는 숫자</h2>
+  <p class="lead reveal">숫자마다 보고 나서 할 일까지 정함. 대시보드 숫자는 데모 데이터로 계산한 예시</p>
+  <div class="metrics">
+    <div class="card reveal">
+      <span class="tag t-acc">메인 지표</span>
+      <div class="big" style="margin:10px 0 6px">미배정률</div>
+      <p style="margin:0;color:var(--muted);font-size:14px">시작 시점까지 배정되지 않은 요청 ÷ 전체 요청. 환자가 통역 없이 진료실에 들어간 비율</p>
+      <div class="readorder">
+        <div><b>미배정률이 오르면</b> 이 순서로 읽음</div>
+        <div>지원 0명 비율이 높음 → <b>공급 부족</b></div>
+        <div>배정 시도 없음이 많음 → <b>운영 누락</b></div>
+        <div>둘 다 아니면 → <b>확정 후 취소·펑크</b> 확인</div>
+      </div>
+    </div>
+    <button type="button" class="shot reveal" data-src="ops/a-reliability.webp" data-cap="대시보드 · 신뢰도 분포, 상위 20% 쏠림, 확정 후 취소 사유"><img src="ops/a-reliability.webp" alt="대시보드 신뢰도와 쏠림"><small><b>보조 지표</b> 배정까지 걸린 시간 · 지원 0명 비율 · 상위 20% 쏠림 (고르면 20% 근처) · 신뢰도 분포</small></button>
+  </div>
+  <h3 class="sub reveal">참고 지표 · 보고 나서 하는 일까지</h3>
+  <div class="ref card reveal"><table class="rf"><thead><tr><th>지표</th><th>정의</th><th>보고 나서 하는 일</th></tr></thead><tbody>
+    <tr><th>확정 후 취소율·사유</th><td>확정 후 취소 ÷ 확정됐던 배정</td><td>예비 순서 운영 점검, 사유별 대응</td></tr>
+    <tr><th>펑크율·사유</th><td>펑크 ÷ 확정됐던 배정</td><td>당일 대체 인력, 전날 확인 강화</td></tr>
+    <tr><th>신뢰도 분포</th><td>90–100 / 70–89 / 50–69 / 50 미만 인원, 낮은 순 3명</td><td>낮은 통역사와 면담·교육</td></tr>
+    <tr><th>미배정 건의 배정 시도</th><td>시도 없음 / 1회 / 2회 이상과 실패 사유</td><td>시도 없음은 운영 누락, 여러 번 실패는 공급 부족으로 나눠 대응</td></tr>
+    <tr><th>경로별 누락률</th><td>병원 온라인 요청 / 운영자 입력별 미배정률</td><td>누락이 많은 경로의 접수 방식 점검</td></tr>
+    <tr><th>병원 취소·노쇼</th><td>보전 건수와 보전 정도(전액·일부·없음)</td><td>잦은 병원과 사전 안내 협의</td></tr>
+    <tr><th>가이드북 해결·초안 정확도</th><td>보고 전 해결된 건, 초안 그대로 보낸 비율, 초안 없음 비율</td><td>낮으면 가이드북·템플릿 개선</td></tr>
+    <tr><th>변화 반영</th><td>최근 30일 변경 건수와 평균 확인률</td><td>확인률이 낮은 공지에 한 번 더 알림</td></tr>
+  </tbody></table></div>
+</section>
+
+<!-- 데이터·기술 -->
+<section id="data" style="padding-top:20px">
+  <details class="more reveal">
+    <summary>데이터 구조와 기술 원칙 · 펼쳐 보기</summary>
+    <div class="in2">
+      <p style="margin:0 0 6px;color:var(--muted);font-size:14px">요청 하나에 배정 여러 건, 숫자는 기록에서 계산. 가상 데이터는 통역사 30명, 병원 15곳, 2주치 요청 150건. 테이블은 Supabase(Postgres)</p>
+      <div class="dcalc">
+        <div><b>병원 방문 횟수</b><span>visits 시드 + 완료된 체크인</span></div>
+        <div><b>세부 분야 경험</b><span>경험 시드 + 완료된 배정의 시술 분류</span></div>
+        <div><b>신뢰도</b><span>최근 90일 배정·체크인 기록에서 매번 계산</span></div>
+      </div>
+      <div class="tech">
+        <div><small>01</small><b>쓰기는 서버에서만</b><p>브라우저는 읽기 전용 키로 읽고 실시간 구독만(RLS). 쓰기는 서버 액션과 DB 함수</p></div>
+        <div><small>02</small><b>상태 변경은 DB 함수 하나로</b><p>중복 배정을 막고, 상태·알림이 함께 저장되거나 함께 취소됨. 예비 승계도 같은 함수 안에서</p></div>
+        <div><small>03</small><b>숫자는 저장하지 않고 계산</b><p>시드 + 완료 기록으로 매번 계산. 취소·수정이 생겨도 어긋나지 않음</p></div>
+        <div><small>04</small><b>규칙은 순수 함수 + 테스트</b><p>점수, 모집 시간과 확정, 보전 비율, 지표를 화면·DB와 분리해 테스트로 고정</p></div>
+        <div><small>05</small><b>모든 시간은 데모 시계 기준</b><p>언제 열어도 같은 장면. 빨리감기로 알림이 생기는 순간을 바로 보여 줌</p></div>
+        <div><small>06</small><b>문서는 원본 하나</b><p>가이드북 원본 하나에서 앱과 한/영 PDF를 함께 만듦</p></div>
+      </div>
+      <p class="stack"><b>스택</b> Next.js 16(App Router, TypeScript) · Supabase(Postgres, Realtime) · Tailwind CSS + shadcn/ui · Vitest · Vercel<br><b>범위 밖</b> 실제 로그인·권한 · 병원 전용 화면 · 정산·결제 · 실제 병원 시스템 연동 · 외부 메신저 알림 · 가산 단가</p>
+    </div>
+  </details>
+</section>
+
+<!-- 판단 -->
+<section id="decisions">
+  <div class="eyebrow reveal">Decisions</div>
+  <h2 class="reveal">일부러 만들지 않은 것과 남은 과제</h2>
+  <p class="lead reveal">기능을 늘리기보다 설명할 수 있는 규칙으로. 배정 방식만으로 풀리지 않는 공급 문제는 남은 과제로 둠</p>
+  <div class="two">
+    <div class="reveal">
+      <h3 class="sub" style="margin-top:0">만들지 않은 것 → 대신 하는 것</h3>
+      <div class="limits">
+        <div class="limit"><s>AI 판단·분류</s><span>규칙과 이슈 유형 단위 집계</span></div>
+        <div class="limit"><s>벌금·배정 제한</s><span>신뢰도로 순서에만 반영</span></div>
+        <div class="limit"><s>정산</s><span>보전 비율과 대상만 기록</span></div>
+        <div class="limit"><s>외부 메신저 발송·미확인자 경고</s><span>앱 안 공지, 한 번 더 알림까지만</span></div>
+      </div>
+    </div>
+    <div class="reveal">
+      <h3 class="sub" style="margin-top:0">남은 과제 · 공급</h3>
+      <div class="limits">
+        <div class="limit" style="grid-template-columns:1fr"><div><b>단기</b> · 피크 시간 가산 단가, 월 최소 건수 보장, 빠른 정산, 신규를 가르치는 멘토 보수</div></div>
+        <div class="limit" style="grid-template-columns:1fr"><div><b>중기</b> · 유학생·통역 자격 준비생을 가이드북으로 교육, 등급에 맞춰 단순 상담부터</div></div>
+        <div class="limit" style="grid-template-columns:1fr"><div><b>측정</b> · 언어·시간대별 지원 0명, 상위 20% 비율이 줄어드는지 매달 확인</div></div>
+      </div>
+    </div>
+  </div>
+  <h3 class="sub reveal">다음 단계</h3>
+  <div class="next">
+    <div class="card reveal"><b>통역사 앱 푸시 알림</b>지금은 앱 안 알림만</div>
+    <div class="card reveal"><b>가이드북 챗봇</b>근거 구역과 함께 답하고, 못 하면 운영자에게</div>
+    <div class="card reveal"><b>변경 효과 확인</b>공지 전후 2주 신호 비교</div>
+    <div class="card reveal"><b>기본 시간 자동 보정</b>체크아웃으로 쌓인 실제 소요시간으로</div>
+  </div>
+</section>
+
+<footer>
+  MatchDesk · 외국인 환자 증가로 출발한 개인 프로젝트 · 규정·수치는 가정, 데이터는 가상<br>
+  체험 <a href="https://matchdesk-orcin.vercel.app">matchdesk-orcin.vercel.app</a> · <a href="https://github.com/vivianakim/matchdesk">GitHub</a> · Next.js 16 · Supabase · Vercel
+</footer>
+
+<dialog id="lb" aria-label="화면 크게 보기"><img id="lbImg" alt=""><p id="lbCap"></p></dialog>
+
+<script>
+(function () {
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* 진행 막대 · 메뉴 표시 */
+const prog = $('#progress');
+const navs = [...document.querySelectorAll('nav.top ul a[href^="#"]')];
+addEventListener('scroll', () => {
+  const h = document.documentElement;
+  prog.style.width = (h.scrollTop / (h.scrollHeight - h.clientHeight)) * 100 + '%';
+  let cur = '';
+  navs.forEach((a) => { const s = $(a.getAttribute('href')); if (s && s.getBoundingClientRect().top < 120) cur = a; });
+  navs.forEach((a) => a.classList.toggle('on', a === cur));
+}, { passive: true });
+
+/* 나타나기 */
+const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .12 });
+const watch = () => document.querySelectorAll('.reveal:not(.in)').forEach((el) => io.observe(el));
+
+/* 크게 보기 */
+const lb = $('#lb');
+function openLB(src, cap) { $('#lbImg').src = src; $('#lbCap').textContent = cap || ''; lb.showModal(); }
+lb.addEventListener('click', () => lb.close());
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.shot[data-src]');
+  if (b) openLB(b.dataset.src, b.dataset.cap);
+});
+
+/* 세그먼트 토글 */
+function seg(group, onChange) {
+  group.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]'); if (!b) return;
+    group.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    onChange(b.dataset.v);
+  });
+}
+
+/* ── 피드백 전 → 후 ── */
+const CHG = [
+  { k: '고객', big: 1, b: '외국인 환자', a: '병원', why: '통역을 요청하고 비용을 책임지는 쪽은 병원. 성공 기준도 "환자 만족"에서 "빠짐없는 배정"으로 바뀜' },
+  { k: '요청 경로', b: '환자가 예약하며 신청', a: '병원 온라인 요청 + 운영자 입력', why: '환자 요청은 바뀌거나 노쇼가 잦음' },
+  { k: '배정 방식', b: '운영자가 골라 한 명에게 제안', a: '모두에게 알려 모집, 점수로 확정', why: '급한 요청이 대부분이라 속도가 우선' },
+  { k: '가용성', b: '미리 받은 근무 시간표', a: '요청 시점의 지원', why: '시간표는 금방 바뀜' },
+  { k: '펑크 대응', b: '없음', a: '신뢰도로 확정·예비 순서에 반영', why: '프리랜서라 페널티 범위가 좁음' },
+  { k: '취소·노쇼', b: '고려하지 않음', a: '시점별 차등 보전 (0·50·100%)', why: '병원이 책임지고 통역사의 시간을 지킴' },
+];
+const chEl = $('#changes');
+chEl.innerHTML = CHG.map((c) => `<div class="chg card reveal${c.big ? ' big' : ''}" data-b="${esc(c.b)}" data-a="${esc(c.a)}">
+  <div class="k">${esc(c.k)}${c.big ? ' <span class="tag t-acc">가장 큰 변화</span>' : ''}</div>
+  <div class="v">${esc(c.a)}</div><div class="why">${esc(c.why)}</div></div>`).join('');
+
+const PAIRS = [
+  { b: ['ops/b-board.webp', '<b>배정 현황</b> · "가상 예약 받기": 환자가 앱으로 예약하며 통역 신청'], a: ['ops/a-board.webp', '<b>배정 현황</b> · "병원 요청 받기", 모집 중 표시'] },
+  { b: ['ops/b-panel.webp', '<b>요청 상세</b> · 후보 TOP 5 중 운영자가 한 명을 골라 제안'], a: ['ops/a-recruit.webp', '<b>요청 상세</b> · 모집 중, 마감까지 7분, 지원자 점수순'] },
+  { b: ['ops/b-int-requests-ahn.webp', '<b>통역사 앱</b> · 받은 제안을 수락·거절'], a: ['ops/a-int-recruit.webp', '<b>통역사 앱</b> · 모집 중인 요청에 "지원하기" (먼저 누른다고 정해지지 않음)'] },
+];
+const s3 = $('#shots3');
+function renderShots(mode) {
+  const m = mode === 'before' ? 'b' : 'a';
+  s3.innerHTML = PAIRS.map((p) => `<button type="button" class="shot" data-src="${p[m][0]}" data-cap="${esc(p[m][1].replace(/<[^>]+>/g, ''))}">
+    <span class="tag ${m === 'b' ? 't-pain' : 't-acc'} lbl">${m === 'b' ? '피드백 전' : '피드백 후'}</span>
+    <img src="${p[m][0]}" alt=""><small>${p[m][1]}</small></button>`).join('');
+}
+renderShots('after');
+seg($('#pivot .seg'), (v) => {
+  chEl.dataset.mode = v;
+  chEl.querySelectorAll('.chg').forEach((c) => { $('.v', c).textContent = v === 'before' ? c.dataset.b : c.dataset.a; });
+  renderShots(v);
+});
+
+/* ── 고객여정지도 ── */
+const J = [
+  { s: '통역 요청', d: '예약이 잡히면 언어·시술·시간을 정해 통역을 구함',
+    p: ['아는 통역사에게 하나씩 연락', '전화·메신저에 요청이 흩어져 빠뜨리기 쉬움'],
+    f: ['요청 한 번으로 접수', '온라인 요청, 전화는 운영자가 입력. 미배정이면 24시간 안 빨강·72시간 안 주황'],
+    t: '<code>create_request</code> · 긴급도 색', eb: -1, ea: 1 },
+  { s: '배정 기다림', d: '통역사가 정해지길 기다림',
+    p: ['누가, 언제 정해질지 모름', '먼저 답한 소수만 계속 맡아, 그 사람이 빠지면 바로 구멍'],
+    f: ['몇 분 안에 1위 확정', '조건 맞는 전원에게 알려 2~10분 모집, 마감 때 점수 1위. 1시간 미만이면 첫 지원자 바로'],
+    t: '<code>start_recruitment</code> · <code>rankApplicants()</code>', eb: -2.2, ea: 1.4 },
+  { s: '전날 확인', d: '내일 통역사가 오는지 확인',
+    p: ['다시 연락해야 확인됨', '답이 없으면 대체 인력을 밤에 찾아야 함'],
+    f: ['미확인이면 미리 예비에게', '18시 통역사에게 확인 요청, 21시까지 없으면 운영자가 예비 1순위에게 연락'],
+    t: '<code>reconfirmAssignment</code> · 예비 2명', eb: -1.4, ea: 1.2 },
+  { s: '진료 당일', d: '환자가 오고 진료가 시작됨',
+    p: ['통역사가 안 오면 병원이 직접 대체', '최악은 환자가 통역 없이 진료실에 들어감'],
+    f: ['빠지면 예비가 이어받음', '시작 30분 전까지 체크인 없으면 운영자 알림. 펑크면 예비 1순위 자동 확정'],
+    t: '<code>checkIn</code> · 예비 승계', eb: -3, ea: .7 },
+  { s: '변경·취소', d: '환자 사정으로 취소하거나 노쇼',
+    p: ['취소 비용 기준이 없음', '매번 통역사와 협의해 관계가 불편해짐'],
+    f: ['비용을 미리 앎', '이틀 전 0% · 전날 50% · 당일 100%, 환자 노쇼 100%. 처리 전 비율을 미리 보여 줌'],
+    t: '<code>cancel_request</code> · 보전 미리 보기', eb: -2, ea: .9 },
+  { s: '다음 예약', d: '다음 외국인 환자를 받음',
+    p: ['매번 다른 통역사가 옴', '병원 동선과 절차를 처음부터 다시 설명'],
+    f: ['병원을 아는 사람이 우선', '이 병원 방문 5회면 병원 경험 만점, 첫 방문 환자면 방문 경험자 +5점'],
+    t: '점수 · 병원 경험 20점', eb: -1, ea: 1.8 },
+];
+const jm = $('#jmap');
+let html = '<div class="rh">단계</div>' + J.map((x, i) => `<div class="stage" data-c="${i}"><span>${i + 1}</span>${esc(x.s)}</div>`).join('');
+html += '<div class="rh">병원이 하는 일</div>' + J.map((x, i) => `<div data-c="${i}">${esc(x.d)}</div>`).join('');
+html += '<div class="rh p">기존 방식<br>페인포인트</div>' + J.map((x, i) => `<div class="pain" data-c="${i}"><b>${esc(x.p[0])}</b><p>${esc(x.p[1])}</p></div>`).join('');
+html += '<div class="rh c">감정 곡선</div><div class="curve" id="curve"></div>';
+html += '<div class="rh f">MatchDesk 이후</div>' + J.map((x, i) => `<div class="fix" data-c="${i}"><b>${esc(x.f[0])}</b><p>${esc(x.f[1])}</p></div>`).join('');
+html += '<div class="rh">쓰는 기능</div>' + J.map((x, i) => `<div class="tp" data-c="${i}">${x.t}</div>`).join('');
+jm.innerHTML = html;
+
+function drawCurve() {
+  const box = $('#curve'); const W = box.clientWidth, H = box.clientHeight; if (!W) return;
+  const n = J.length, cw = W / n, y = (e) => H / 2 - e * (H / 2 - 24) / 3;
+  const pts = (k) => J.map((x, i) => [cw * i + cw / 2, y(x[k])]);
+  const path = (p) => p.map((q, i) => {
+    if (!i) return `M${q[0]},${q[1]}`;
+    const pr = p[i - 1], mx = (pr[0] + q[0]) / 2;
+    return `C${mx},${pr[1]} ${mx},${q[1]} ${q[0]},${q[1]}`;
+  }).join(' ');
+  const B = pts('eb'), A = pts('ea');
+  let s = `<svg viewBox="0 0 ${W} ${H}" aria-label="단계별 병원 담당자의 감정 변화">`;
+  for (let i = 1; i < n; i++) s += `<line x1="${cw * i}" y1="0" x2="${cw * i}" y2="${H}" stroke="var(--line)"/>`;
+  s += `<line class="zero" x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}"/>`;
+  s += `<text x="8" y="16">😊 편함</text><text x="8" y="${H - 8}">😣 불안</text>`;
+  s += `<path class="ln b" d="${path(B)}"/><path class="ln a" d="${path(A)}"/>`;
+  B.forEach((q, i) => { s += `<circle class="dt b" cx="${q[0]}" cy="${q[1]}" r="${J[i].eb <= -3 ? 7 : 4.5}"/>`; });
+  A.forEach((q) => { s += `<circle class="dt a" cx="${q[0]}" cy="${q[1]}" r="4.5"/>`; });
+  const lo = B.reduce((m, q, i) => (J[i].eb < J[m].eb ? i : m), 0);
+  s += `<text class="b lbl-b" x="${B[lo][0] + 12}" y="${B[lo][1] + 4}">가장 아픈 순간</text>`;
+  s += `<text class="b lbl-b" x="${B[0][0] - 30}" y="${B[0][1] + 22}">기존 방식</text>`;
+  s += `<text class="a lbl-a" x="${A[0][0] - 30}" y="${A[0][1] - 12}">MatchDesk</text>`;
+  box.innerHTML = s + '</svg>';
+}
+drawCurve(); addEventListener('resize', drawCurve);
+seg($('#journey .seg'), (v) => { jm.dataset.mode = v; });
+jm.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-c]'); if (!c) return;
+  const i = c.dataset.c, on = !c.classList.contains('col-hot');
+  jm.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('col-hot', on && x.dataset.c === i));
+});
+
+/* ── 배정 단계 ── */
+const STEPS = [
+  { n: '1', h: '요청 접수', p: '병원 온라인 요청 또는 운영자 입력. 미배정이면 24시간 안 빨강, 72시간 안 주황', img: 'ops/a-board.webp', cap: '배정 현황 · 미배정 칸이 남은 시간 순, "병원 요청 받기"와 모집 중 표시' },
+  { n: '2', h: '모집 시작 → 대상 거르기', p: '언어, 기존 배정과 겹침, 이동 시간, 이 요청의 취소·펑크 이력으로 거름. 수술은 S·A만. 근무 시간표는 보지 않음', img: 'ops/a-recruit.webp', cap: '요청 상세 · 모집 중 (마감까지 7분, 지원 3명, 점수순 지원자)' },
+  { n: '3', h: '지원 받기', p: '대상 전원에게 알림. 지원자는 점수순으로 쌓이고 추천 이유와 신뢰도 기록이 함께 보임', img: 'ops/a-int-recruit.webp', cap: '통역사 앱 · 모집 중인 요청에 "지원하기". 먼저 누른다고 정해지지 않음' },
+  { n: '4', h: '마감 → 1위 확정, 2·3위 예비', p: '동점이면 먼저 지원한 사람. 확정되지 않은 지원자에게 결과와 예비 순서 알림', img: 'ops/a-standby.webp', cap: '확정 후 패널 · 예비 1·2순위와 전날 일정 확인' },
+  { n: '!', alt: 1, h: '지원자 없이 마감', p: '운영자에게 알림 → 다시 모집하거나 직접 연락. 지원 0명 비율로 공급 부족 언어·시간대를 찾음', img: 'ops/a-dashboard.webp', cap: '대시보드 · 핵심 숫자와 미배정률 추이' },
+  { n: '5', h: '빠지면 예비가 이어받음', p: '확정 후 취소·펑크 → 예비 1순위 자동 확정. 예비가 없으면 미배정으로 돌아가 운영자에게 알림', img: 'ops/a-applicant.webp', cap: '지원자 카드 · 신뢰도 점수와 최근 90일 펑크·확정 후 취소 기록' },
+];
+const stEl = $('#steps');
+stEl.innerHTML = STEPS.map((s, i) => `<button type="button" class="st${s.alt ? ' alt' : ''}" data-i="${i}" aria-pressed="${i === 1}"><span class="n">${s.n}</span><div><h4>${esc(s.h)}</h4><p>${esc(s.p)}</p></div></button>`).join('');
+function showStep(i) {
+  const s = STEPS[i];
+  stEl.querySelectorAll('.st').forEach((b) => b.setAttribute('aria-pressed', b.dataset.i == i));
+  $('#flowImg').src = s.img; $('#flowCap').innerHTML = `<b>${esc(s.h)}</b> · ${esc(s.cap)}`;
+  const sh = $('#flowShot'); sh.dataset.src = s.img; sh.dataset.cap = s.cap;
+}
+stEl.addEventListener('click', (e) => { const b = e.target.closest('.st'); if (b) showStep(+b.dataset.i); });
+showStep(1);
+
+/* ── 점수 막대 ── */
+const W8 = [['병원 경험', 20, '이 병원 방문 5회 이상이면 만점'], ['업무량 균형', 20, '이번 주 0건 만점 ~ 5건 이상 0점'], ['숙련도', 15, 'S 100 · A 75 · B 50 · C 25%'], ['전문 분야', 15, '세부 분야 일치 만점, 대분류만 8/15'], ['신뢰도', 15, '50 이하 0 ~ 100 만점'], ['거리', 10, '직전 병원에서 0km 만점, 15km 0점'], ['평점', 5, '3.0 이하 0 ~ 5.0 만점']];
+const wEl = $('#weights');
+wEl.insertAdjacentHTML('beforeend', W8.map((w) => `<div class="w"><span class="lb">${w[0]}</span><div class="bar${w[1] < 15 ? ' lt' : ''}"><i style="--w:${w[1] * 5}%"></i></div><span class="v">${w[1]}</span><span class="d">${esc(w[2])}</span></div>`).join(''));
+
+/* ── 상황별 경로 ── */
+const REQ = [
+  { k: '통역사가 확정을 취소', t: '확정 후 취소', lane: [['통역사 앱', 1], '사유 선택', '예비 1순위 자동 확정', ['운영자 알림', 1]], p: '취소 즉시 예비가 이어받고, 운영자는 사유·남은 시간·승격 여부를 알림으로 받음. 예비가 없으면 다시 모집', m: [['신뢰도', '24시간 이내 −10, 그 전 −4 (취소 전에 미리 보여 줌)'], ['운영자 손', '예비가 있으면 없음']], c: null },
+  { k: '체크인이 안 들어옴', t: '체크인 누락 · 펑크', lane: [['시스템 감지', 1], '시작 30분 전 알림', '운영자 전화', '펑크 처리', '예비 1순위 승계'], p: '시작 30분 전까지 체크인이 없으면 운영자 알림. 연락이 안 되면 펑크 처리하고 예비가 이어받음', m: [['신뢰도', '펑크 −20'], ['운영자 손', '전화 한 통 + 펑크 처리']], c: null },
+  { k: '모집에 지원자가 없음', t: '지원 0명 마감', lane: [['모집 마감', 1], '운영자 알림', '다시 모집', '또는 직접 연락'], p: '지원 0명으로 끝나면 운영자가 다시 모집하거나 직접 연락. 이 비율로 공급이 부족한 언어·시간대를 찾음', m: [['지표', '지원 0명 비율'], ['운영자 손', '재모집 또는 전화']], c: null },
+  { k: '병원이 전날 취소', t: '병원 취소 · 전날', lane: [['병원 연락', 1], '운영자 처리', '50% 보전 미리 보기', '통역사 알림'], p: '확인 창에서 적용 규칙과 보전 비율을 미리 보여 줌. 처리하면 확정된 통역사에게 비율과 함께 알림', m: [['보전', '이틀 전 0% · 전날 50% · 당일 100%'], ['정산', '하지 않고 기록만']], c: 50, img: ['ops/a-cancel.webp', '병원 취소 확인 창 · 전날 취소라 50% 보전 미리 보기'] },
+  { k: '환자가 오지 않음', t: '환자 노쇼', lane: [['통역사 현장 대기', 1], '운영자 처리', '100% 보전', '통역사 알림'], p: '시작 1시간 전부터 환자 노쇼는 100% 보전. 통역사 잘못이 아니므로 신뢰도에 영향 없음', m: [['보전', '100%'], ['신뢰도', '영향 없음']], c: 100 },
+  { k: '현장에서 문제가 생김', t: '현장 이슈 보고', lane: [['통역사 앱', 1], '유형 고르기', '가이드북 먼저', '해결되면 끝', ['남으면 운영자', 1]], p: '보고하려 하면 그 유형의 가이드북을 먼저 보여 줌. 남은 것만 이슈함으로 가고, 운영자는 규정대로 또는 예외(사유 필수)로 처리', m: [['기록', '예외·초안 수정·초안 없음이 같은 유형 3회면 개선 후보'], ['운영자 손', '가이드북으로 해결되면 없음']], c: null, img: ['ops/a-tickets.webp', '문의·이슈함 · 유형별 체크리스트와 답변 초안'] },
+];
+const rq = $('#reqs'), rt = $('#route');
+rq.innerHTML = REQ.map((r, i) => `<button type="button" class="req" data-i="${i}" aria-pressed="${i === 0}">${esc(r.k)}<small>${esc(r.t)}</small></button>`).join('');
+let timers = [];
+function showReq(i) {
+  const r = REQ[i]; timers.forEach(clearTimeout); timers = [];
+  rq.querySelectorAll('.req').forEach((b) => b.setAttribute('aria-pressed', b.dataset.i == i));
+  const lane = r.lane.map((x, j) => { const [t, who] = Array.isArray(x) ? x : [x, 0]; return (j ? '<span class="ar">→</span>' : '') + `<span class="c${who ? ' who' : ''}">${esc(t)}</span>`; }).join('');
+  rt.innerHTML = `<h4>${esc(r.t)}</h4><p>${esc(r.p)}</p><div class="lane">${lane}</div>
+    <dl class="meta">${r.m.map((m) => `<dt>${esc(m[0])}</dt><dd>${esc(m[1])}</dd>`).join('')}
+    ${r.c == null ? '' : `<dt>통역비 보전</dt><dd>${r.c}%<div class="comp"><i></i></div></dd>`}</dl>
+    ${r.img ? `<button type="button" class="shot" style="margin-top:14px;width:100%" data-src="${r.img[0]}" data-cap="${esc(r.img[1])}"><img src="${r.img[0]}" alt="" style="max-height:220px;object-fit:cover;object-position:top"><small>${esc(r.img[1])}</small></button>` : ''}`;
+  rt.querySelectorAll('.lane .c').forEach((c, j) => timers.push(setTimeout(() => c.classList.add('on'), 120 + j * 180)));
+  timers.push(setTimeout(() => { const ci = $('.comp i', rt); if (ci) ci.style.width = r.c + '%'; }, 200));
+}
+rq.addEventListener('click', (e) => { const b = e.target.closest('.req'); if (b) showReq(+b.dataset.i); });
+showReq(0);
+
+/* ── 역할 ── */
+const ROLES = [
+  ['통역 요청', ['온라인으로 요청', 's'], ['전화 등으로 온 요청 입력', 'x'], ['—'], ['요청 경로 기록, 긴급도 색 표시']],
+  ['모집', ['—'], ['모집 시작', 'x'], ['알림 받고 지원', 'x'], ['대상 거르기, 모집 시간 정하기, 점수 계산']],
+  ['확정', ['—'], ['예외만 (지금 마감, 이 사람으로 확정)', 'd'], ['결과 받음 (확정/예비/미선정)'], ['마감 때 1위 확정, 2·3위 예비']],
+  ['전날 일정 확인', ['—'], ['미확인 알림 받고 예비에게 연락', 'x'], ['전날 저녁 확인', 'x'], ['18시 확인 요청, 21시 미확인 알림']],
+  ['확정 후 취소·펑크', ['—'], ['펑크 처리', 'd'], ['사유 골라 취소', 'x'], ['예비 1순위 승계, 신뢰도 반영, 운영자 알림']],
+  ['병원 취소·노쇼', ['취소 요청, 비용 책임', 'd'], ['취소·노쇼 처리', 'x'], ['보전 알림 받음'], ['시점별 보전 비율 계산·기록']],
+  ['현장', ['—'], ['체크인 누락 알림 받음'], ['도착 체크인, 종료 체크아웃', 'x'], ['누락 감지, 실제 소요시간 기록']],
+  ['문의·이슈', ['문의', 's'], ['규정대로 / 예외 적용 (예외는 사유 필수)', 'd'], ['보고 전 가이드북 확인, 보고', 's'], ['가이드북 먼저 안내, 답변 초안, 관련 규정 찾기']],
+  ['문서 개선', ['—'], ['고칠 곳 판단, 변경 등록', 'd'], ['바뀐 기준 확인'], ['반복 신호 집계, 확인률 추적']],
+];
+const KL = { d: '결정', x: '실행', s: '시작' };
+$('#roles2 tbody').innerHTML = ROLES.map((r) => `<tr><th>${esc(r[0])}</th>${r.slice(1).map((c) => c[0] === '—' ? '<td class="dash">—</td>' : `<td${c[1] === 'd' ? ' class="dec"' : ''}>${esc(c[0])}${c[1] ? `<span class="k${c[1] === 'd' ? ' d' : ''}">${KL[c[1]]}</span>` : ''}</td>`).join('')}</tr>`).join('');
+seg($('#roleSeg'), (v) => { const t = $('#roles2'); if (v === '0') delete t.dataset.col; else t.dataset.col = v; });
+
+/* ── 보전 ── */
+const TL = [
+  { k: '이틀 전 이상', s: '그제 이전 병원 취소', p: 0, t: '병원 취소 · 이틀 전 이상. 일찍 알려 병원 부담 없음' },
+  { k: '오늘 16시', s: '병원이 취소 (전날)', p: 50, t: '전날 취소 → 50% 보전, 통역사에게 바로 알림' },
+  { k: '내일 9시', s: '병원이 취소 (당일)', p: 100, t: '당일 취소 → 100% 보전' },
+  { k: '내일 13시 이후', s: '환자가 안 옴', p: 100, t: '환자 노쇼 (시작 1시간 전부터) → 100% 보전, 통역사 신뢰도 영향 없음' },
+];
+const tl = $('#tl');
+tl.innerHTML = TL.map((x, i) => `<button type="button" data-i="${i}" aria-pressed="${i === 1}"><b>${esc(x.k)}</b><span>${esc(x.s)}</span></button>`).join('');
+function showTL(i) {
+  const x = TL[i];
+  tl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.i == i));
+  $('#pctN').textContent = x.p + '%'; $('#pctT').textContent = x.t; $('#pctG').style.width = Math.max(x.p, 1) + '%';
+}
+tl.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showTL(+b.dataset.i); });
+showTL(1);
+
+/* ── 알림 ── */
+const AL = [
+  ['미배정 지속', '시작 72·24·6시간 전까지 미배정 (단계별)', 'op', '모집 시작 또는 다시 모집'],
+  ['모집 시작·결과', '시작 때 대상 전원, 마감 때 지원자에게 확정/예비/미선정', 'int', '지원, 결과 확인'],
+  ['지원자 없이 마감', '모집이 지원 0명으로 끝남', 'op', '다시 모집하거나 직접 연락'],
+  ['확정 후 취소', '통역사가 앱에서 취소하는 즉시 (사유, 남은 시간, 예비 승격 여부)', 'op', '예비가 없으면 다시 모집'],
+  ['전날 일정 확인', '전날 18시 요청 / 21시까지 확인 없음', 'both', '통역사: 확인 · 운영자: 예비 1순위에게 미리 연락'],
+  ['병원 취소·환자 노쇼', '운영자가 처리하는 즉시 (보전 비율 포함)', 'int', '일정 비움, 보전 확인'],
+  ['체크인 누락', '시작 30분 전까지 체크인 없음', 'op', '통역사에게 전화, 필요하면 펑크 처리(예비 승계)'],
+  ['긴급 현장 이슈', "긴급도 '긴급'으로 보고됨", 'op', '이슈 열기 → 규정 확인 → 처리'],
+  ['운영 기준 변경', '변경 등록 즉시, 알림 대상(전체·언어·병원 이력)에게', 'int', '바뀐 부분 읽고 "확인했어요"'],
+];
+const WHO = { op: '운영자', int: '통역사', both: '통역사 → 운영자' };
+const alB = $('#alTbl tbody');
+alB.innerHTML = AL.map((a) => `<tr data-w="${a[2]}"><th>${esc(a[0])}</th><td>${esc(a[1])}</td><td class="who"><span class="tag ${a[2] === 'op' ? 't-acc' : 't-mute'}">${WHO[a[2]]}</span></td><td>${esc(a[3])}</td></tr>`).join('');
+seg($('#alSeg'), (v) => alB.querySelectorAll('tr').forEach((r) => r.classList.toggle('hide', v !== 'all' && r.dataset.w !== v && r.dataset.w !== 'both')));
+
+watch();
+})();
+</script>
+</body>
+</html>
